@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>醒着的人 · 可玩切片</title>
+<style>
+  :root{--bg:#0d1117;--card:#161b22;--line:#30363d;--txt:#e6edf3;--dim:#8b949e;--acc:#58a6ff}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  .wrap{max-width:760px;margin:0 auto;padding:18px}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:var(--dim);font-size:13px;margin-bottom:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
+  .row{display:flex;gap:14px;flex-wrap:wrap;font-size:14px;align-items:center}
+  .row b{color:var(--acc);font-variant-numeric:tabular-nums}
+  .hint{color:var(--dim);font-size:12.5px}
+  .acts{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}
+  button,select{background:#21262d;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:10px;font:inherit;cursor:pointer}
+  button:hover:not(:disabled){border-color:var(--acc)}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  select{padding:6px 10px}
+  ul{margin:6px 0 0;padding-left:18px}
+  li{margin:2px 0}
+  li.ok{color:#7ee787}
+  li.bad{color:#ffa198}
+  li.missed{color:#d29922}
+  .hide{display:none}
+  #ending{text-align:center}
+  #ending h2{color:var(--acc);font-size:18px;margin:6px 0}
+  .ctrl button{padding:6px 14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>醒着的人</h1>
+  <div class="sub">你是调度者。她只在特定的时候醒着；每一次叫醒她，都有代价。</div>
+
+  <div class="card">
+    <div class="row ctrl">
+      <span class="hint">记忆容量</span>
+      <select id="cap">
+        <option value="6">6 格（默认）</option>
+        <option value="4">4 格</option>
+        <option value="3">3 格（更难）</option>
+        <option value="2">2 格（很难）</option>
+      </select>
+      <button id="restart">重新开始</button>
+      <span class="hint">把容量调小、用同样的打法再跑一遍——结局会变。遗忘在这里不是信息丢失，是人格漂移。</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div id="day" style="font-weight:600;margin-bottom:8px"></div>
+    <div class="row">
+      <span>心情 <b id="mood"></b></span>
+      <span>精力 <b id="energy"></b></span>
+      <span>信任 <b id="trust"></b></span>
+      <span>余钱 <b id="money"></b></span>
+      <span>记岔 <b id="misread"></b></span>
+      <span>兑现 <b id="promises"></b></span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="hint" style="margin-bottom:4px">这一轮</div>
+    <div id="event"></div>
+    <div class="acts">
+      <button class="act" data-a="class">上课<br><span class="hint">精力-18</span></button>
+      <button class="act" data-a="reply">回应<br><span class="hint">钱-3</span></button>
+      <button class="act" data-a="rest">休息<br><span class="hint">精力+22</span></button>
+      <button class="act" data-a="idle">发呆<br><span class="hint">心情-2</span></button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="hint">她记得的事（<span id="memcap">6</span> 格满了会压缩，压一次记岔一次）</div>
+    <ul id="memory"></ul>
+  </div>
+
+  <div class="card">
+    <div class="hint">刚刚发生</div>
+    <ul id="log"></ul>
+  </div>
+
+  <div class="card hide" id="ending"></div>
+</div>
+
+<script src="./game.js"></script>
+<script>
+(function () {
+  var G = window.Game;
+  var $ = function (id) { return document.getElementById(id); };
+  var capEl = $('cap');
+  var g;
+
+  function fresh(seed) {
+    var cap = parseInt(capEl.value, 10) || G.MEM_CAP;
+    return G.newGame(seed === undefined ? 7 : seed, { memCap: cap });
+  }
+
+  function render() {
+    var ev = G.peek(g);
+    $('day').textContent = '第 ' + Math.min(g.day, G.DAYS) + ' / ' + G.DAYS + ' 天 · ' +
+      (g.over ? '结束' : G.SLOTS[g.slot]);
+    $('mood').textContent = g.mood;
+    $('energy').textContent = g.energy;
+    $('trust').textContent = g.trust;
+    $('money').textContent = g.money;
+    $('misread').textContent = g.misread;
+    $('promises').textContent = g.promises;
+    $('memcap').textContent = g.memCap;
+
+    $('event').innerHTML = ev
+      ? '<b>' + ev.text + '</b> <span class="hint">（她大概希望 ' + ev.best + ' 的时候处理）</span>'
+      : '<span class="hint">这一轮没人找她。</span>';
+
+    $('memory').innerHTML = g.memory.length
+      ? g.memory.map(function (m) {
+          var cls = m.blur ? 'bad' : (m.missed ? 'missed' : 'ok');
+          var pre = m.blur ? '≈ ' : (m.missed ? '（没接住）' : '');
+          return '<li class="' + cls + '">' + pre + m.text + '</li>';
+        }).join('')
+      : '<li class="hint">还很空。</li>';
+
+    $('log').innerHTML = g.log.slice(-6).reverse().map(function (l) { return '<li>' + l + '</li>'; }).join('');
+
+    Array.prototype.forEach.call(document.querySelectorAll('button.act'), function (b) { b.disabled = g.over; });
+
+    if (g.over) {
+      $('ending').classList.remove('hide');
+      $('ending').innerHTML =
+        '<h2>结局：' + g.ending + '</h2>' +
+        '<p class="hint">心情 ' + g.mood + '｜信任 ' + g.trust + '｜兑现 ' + g.promises + '｜记岔 ' + g.misread + '</p>' +
+        '<p class="hint">回应 ' + g.replied + ' 次｜没接住 ' + g.missedCount + ' 次｜记忆压缩 ' + g.compactions + ' 次（容量 ' + g.memCap + ' 格）</p>' +
+        '<p class="hint">没接住的事不会消失——两天后她会再提一次，那才扣心情。</p>' +
+        '<p class="hint">试试把记忆容量改成 3，用同样的打法再跑一遍。</p>' +
+        '<button id="again">再玩一次</button>';
+      $('again').onclick = function () { g = fresh(Date.now() % 100000); render(); };
+    }
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('button.act'), function (b) {
+    b.addEventListener('click', function () { G.act(g, b.getAttribute('data-a')); render(); });
+  });
+  capEl.addEventListener('change', function () { g = fresh(7); render(); });
+  $('restart').onclick = function () { g = fresh(Date.now() % 100000); render(); };
+
+  g = fresh(7);
+  render();
+})();
+</script>
+</body>
+</html>
